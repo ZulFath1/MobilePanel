@@ -1,0 +1,156 @@
+use crate::adb::TokenRegistry;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::Serialize;
+use std::sync::Arc;
+use tokio::sync::{broadcast, watch};
+use tracing::{debug, info};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub tx: broadcast::Sender<Arc<String>>,
+    pub latest: watch::Receiver<Option<Arc<String>>>,
+    pub tokens: TokenRegistry,
+    pub require_auth: bool,
+}
+
+#[derive(Serialize)]
+struct HealthResponse {
+    status: &'static str,
+    version: &'static str,
+    auth_required: bool,
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let ws_route = Router::new()
+        .route("/ws", get(ws_handler))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_usb_token));
+
+    Router::new()
+        .route("/health", get(health_handler))
+        .merge(ws_route)
+        .with_state(state)
+}
+
+async fn require_usb_token(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> impl IntoResponse {
+    if state.require_auth {
+        let authorized = extract_bearer(req.headers())
+            .map(|token| state.tokens.is_valid(token))
+            .unwrap_or(false);
+        if !authorized {
+            return (StatusCode::UNAUTHORIZED, "invalid or missing USB token").into_response();
+        }
+    }
+    next.run(req).await.into_response()
+}
+
+async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+        auth_required: state.require_auth,
+    })
+}
+
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_socket(socket, state))
+}
+
+fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
+    let val = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    val.strip_prefix("Bearer ").map(str::trim)
+}
+
+async fn handle_socket(mut socket: WebSocket, state: AppState) {
+    info!("phone connected to metrics stream");
+    let mut rx = state.tx.subscribe();
+
+    // Send the most recent snapshot right away so the phone UI renders immediately.
+    let initial = state.latest.borrow().clone();
+    if let Some(payload) = initial {
+        if socket.send(Message::Text((*payload).clone().into())).await.is_err() {
+            return;
+        }
+    }
+
+    loop {
+        tokio::select! {
+            recv = rx.recv() => {
+                match recv {
+                    Ok(payload) => {
+                        if socket.send(Message::Text((*payload).clone().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                        debug!(skipped = n, "client lagged behind metrics stream");
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Ping(data))) => {
+                        let _ = socket.send(Message::Pong(data)).await;
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    info!("phone disconnected from metrics stream");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn test_state(require_auth: bool) -> AppState {
+        let (tx, _) = broadcast::channel(8);
+        let (_, latest) = watch::channel(None);
+        AppState {
+            tx,
+            latest,
+            tokens: TokenRegistry::default(),
+            require_auth,
+        }
+    }
+
+    #[tokio::test]
+    async fn health_endpoint_responds_ok() {
+        let app = build_router(test_state(true));
+        let res = app
+            .oneshot(Request::builder().uri("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn ws_rejects_missing_token_when_auth_enabled() {
+        let app = build_router(test_state(true));
+        let res = app
+            .oneshot(Request::builder().uri("/ws").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+}

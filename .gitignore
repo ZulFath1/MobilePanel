@@ -1,0 +1,17 @@
+# Rust
+/agent/target/
+**/*.rs.bk
+
+# Android / Gradle
+/android/.gradle/
+/android/.idea/
+/android/local.properties
+/android/**/build/
+*.iml
+*.keystore
+*.jks
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log
