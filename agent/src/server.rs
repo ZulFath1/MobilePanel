@@ -1,4 +1,5 @@
 use crate::adb::TokenRegistry;
+use crate::media::{self, ClientCommand};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -8,13 +9,14 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 use std::sync::Arc;
-use tokio::sync::{broadcast, watch};
-use tracing::{debug, info};
+use tokio::sync::{broadcast, watch, Notify};
+use tracing::{debug, info, warn};
 
 #[derive(Clone)]
 pub struct AppState {
     pub tx: broadcast::Sender<Arc<String>>,
     pub latest: watch::Receiver<Option<Arc<String>>>,
+    pub refresh_now: Arc<Notify>,
     pub tokens: TokenRegistry,
     pub require_auth: bool,
 }
@@ -102,6 +104,21 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             }
             incoming = socket.recv() => {
                 match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        match serde_json::from_str::<ClientCommand>(text.as_str()) {
+                            Ok(cmd) => {
+                                let refresh = state.refresh_now.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    if let Err(e) = media::execute_command(&cmd) {
+                                        warn!(error = %e, "failed to execute phone command");
+                                    } else {
+                                        refresh.notify_one();
+                                    }
+                                });
+                            }
+                            Err(e) => debug!(error = %e, "ignored malformed client message"),
+                        }
+                    }
                     Some(Ok(Message::Ping(data))) => {
                         let _ = socket.send(Message::Pong(data)).await;
                     }
@@ -129,6 +146,7 @@ mod tests {
         AppState {
             tx,
             latest,
+            refresh_now: Arc::new(Notify::new()),
             tokens: TokenRegistry::default(),
             require_auth,
         }

@@ -34,8 +34,8 @@ data class DashboardState(
 )
 
 /**
- * Lightweight OkHttp WebSocket client connecting strictly to `ws://127.0.0.1:18765/ws`
- * over the USB `adb reverse` tunnel with automatic exponential-backoff reconnect.
+ * Bidirectional OkHttp WebSocket client connecting strictly to `ws://127.0.0.1:18765/ws`
+ * over the USB `adb reverse` tunnel with automatic reconnect and low-latency media/audio commands.
  */
 class MetricsClient(
     private val context: Context,
@@ -45,7 +45,7 @@ class MetricsClient(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // WebSocket stays open indefinitely
+        .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
@@ -57,6 +57,7 @@ class MetricsClient(
     @Volatile
     private var activeSocket: WebSocket? = null
     private var retryDelayMs = MIN_RETRY_MS
+    private var lastVolumeSentAt = 0L
 
     private val reconnectRunnable = Runnable {
         if (started) connect()
@@ -80,6 +81,48 @@ class MetricsClient(
         stop()
         httpClient.dispatcher.executorService.shutdown()
         httpClient.connectionPool.evictAll()
+    }
+
+    fun sendMediaAction(action: String) {
+        if (action !in setOf("play_pause", "next", "prev")) return
+        activeSocket?.send("""{"cmd":"media","action":"$action"}""")
+        if (action == "play_pause") {
+            _state.update { prev ->
+                val snap = prev.snapshot ?: return@update prev
+                val m = snap.media ?: return@update prev
+                prev.copy(snapshot = snap.copy(media = m.copy(playing = !m.playing)))
+            }
+        }
+    }
+
+    fun sendVolume(level: Int, force: Boolean = false) {
+        val clamped = level.coerceIn(0, 100)
+        // Optimistic update for responsive studio fader feel
+        _state.update { prev ->
+            val snap = prev.snapshot ?: return@update prev
+            val current = snap.audio ?: AudioInfo()
+            prev.copy(
+                snapshot = snap.copy(
+                    audio = current.copy(
+                        volumePct = clamped,
+                        muted = if (clamped > 0) false else current.muted
+                    )
+                )
+            )
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastVolumeSentAt < 40L) return
+        lastVolumeSentAt = now
+        activeSocket?.send("""{"cmd":"volume","level":$clamped}""")
+    }
+
+    fun toggleMute() {
+        activeSocket?.send("""{"cmd":"mute","muted":null}""")
+        _state.update { prev ->
+            val snap = prev.snapshot ?: return@update prev
+            val current = snap.audio ?: return@update prev
+            prev.copy(snapshot = snap.copy(audio = current.copy(muted = !current.muted)))
+        }
     }
 
     private fun connect() {
@@ -132,7 +175,7 @@ class MetricsClient(
                     ConnectionStatus.WAITING_USB
                 }
                 val err = if (response?.code == 401) {
-                    "Waiting for PC agent to sync USB token..."
+                    "Syncing USB auth token..."
                 } else {
                     t.message
                 }
@@ -157,7 +200,7 @@ class MetricsClient(
 
     companion object {
         const val DEFAULT_PORT = 18765
-        private const val HISTORY_SIZE = 60
+        private const val HISTORY_SIZE = 48
         private const val MIN_RETRY_MS = 1_000L
         private const val MAX_RETRY_MS = 5_000L
     }

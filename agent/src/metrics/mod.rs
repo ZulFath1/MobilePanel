@@ -1,5 +1,6 @@
 pub mod gpu;
 
+use crate::media::{self, AudioInfo, MediaInfo};
 use gpu::{GpuCollector, GpuInfo};
 use serde::{Deserialize, Serialize};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -14,6 +15,8 @@ pub struct MetricsSnapshot {
     pub gpus: Vec<GpuInfo>,
     pub disks: Vec<DiskInfo>,
     pub network: NetworkInfo,
+    pub audio: Option<AudioInfo>,
+    pub media: Option<MediaInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,6 +183,9 @@ impl MetricsCollector {
         };
 
         let gpus = self.gpu.collect().await;
+        let (audio, media) = tokio::task::spawn_blocking(|| (media::read_audio(), media::read_media()))
+            .await
+            .unwrap_or((None, None));
 
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -198,6 +204,8 @@ impl MetricsCollector {
             gpus,
             disks,
             network,
+            audio,
+            media,
         }
     }
 }

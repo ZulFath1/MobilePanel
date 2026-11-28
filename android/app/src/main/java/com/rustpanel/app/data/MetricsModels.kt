@@ -12,7 +12,9 @@ data class MetricsSnapshot(
     val memory: MemoryInfo = MemoryInfo(),
     val gpus: List<GpuInfo> = emptyList(),
     val disks: List<DiskInfo> = emptyList(),
-    val network: NetworkInfo = NetworkInfo()
+    val network: NetworkInfo = NetworkInfo(),
+    val audio: AudioInfo? = null,
+    val media: MediaInfo? = null
 )
 
 @Serializable
@@ -71,44 +73,63 @@ data class NetworkInfo(
     @SerialName("tx_total_bytes") val txTotalBytes: Long = 0L
 )
 
+@Serializable
+data class AudioInfo(
+    @SerialName("volume_pct") val volumePct: Int = 0,
+    val muted: Boolean = false
+)
+
+@Serializable
+data class MediaInfo(
+    val title: String = "",
+    val artist: String = "",
+    val playing: Boolean = false,
+    val app: String = ""
+)
+
 object Formatters {
-    fun bytes(bytes: Long): String {
+    fun bytesCompact(bytes: Long): String {
         val b = bytes.coerceAtLeast(0L).toDouble()
-        val kb = 1024.0
-        val mb = kb * 1024.0
-        val gb = mb * 1024.0
+        val gb = 1024.0 * 1024.0 * 1024.0
         val tb = gb * 1024.0
+        val mb = 1024.0 * 1024.0
         return when {
-            b >= tb -> String.format(Locale.US, "%.2f TB", b / tb)
-            b >= gb -> String.format(Locale.US, "%.1f GB", b / gb)
-            b >= mb -> String.format(Locale.US, "%.0f MB", b / mb)
-            b >= kb -> String.format(Locale.US, "%.0f KB", b / kb)
-            else -> "${bytes} B"
+            b >= tb -> String.format(Locale.US, "%.1fT", b / tb)
+            b >= gb -> String.format(Locale.US, "%.1fG", b / gb)
+            b >= mb -> String.format(Locale.US, "%.0fM", b / mb)
+            else -> "${bytes}B"
         }
     }
 
-    fun rate(bytesPerSec: Long): String {
+    fun rateCompact(bytesPerSec: Long): String {
         val b = bytesPerSec.coerceAtLeast(0L).toDouble()
         val kb = 1024.0
         val mb = kb * 1024.0
         val gb = mb * 1024.0
         return when {
-            b >= gb -> String.format(Locale.US, "%.2f GB/s", b / gb)
-            b >= mb -> String.format(Locale.US, "%.2f MB/s", b / mb)
-            b >= kb -> String.format(Locale.US, "%.1f KB/s", b / kb)
+            b >= gb -> String.format(Locale.US, "%.1f GB/s", b / gb)
+            b >= mb -> String.format(Locale.US, "%.1f MB/s", b / mb)
+            b >= kb -> String.format(Locale.US, "%.0f KB/s", b / kb)
             else -> "$bytesPerSec B/s"
         }
     }
 
-    fun uptime(totalSecs: Long): String {
+    fun uptimeCompact(totalSecs: Long): String {
         val secs = totalSecs.coerceAtLeast(0L)
         val days = secs / 86400
         val hours = (secs % 86400) / 3600
         val mins = (secs % 3600) / 60
         return when {
-            days > 0 -> "${days}d ${hours}h ${mins}m"
-            hours > 0 -> "${hours}h ${mins}m"
-            else -> "${mins}m"
+            days > 0 -> String.format(Locale.US, "%dd %02dh", days, hours)
+            else -> String.format(Locale.US, "%02d:%02d", hours, mins)
         }
+    }
+
+    fun shortGpuName(raw: String): String {
+        return raw
+            .replace("NVIDIA GeForce ", "", ignoreCase = true)
+            .replace("AMD Radeon ", "", ignoreCase = true)
+            .replace(" Laptop GPU", "", ignoreCase = true)
+            .trim()
     }
 }

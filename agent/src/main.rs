@@ -2,6 +2,7 @@
 
 mod adb;
 mod config;
+mod media;
 mod metrics;
 mod server;
 mod tray;
@@ -14,7 +15,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, watch, Notify};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -80,11 +81,13 @@ async fn main() {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (metrics_tx, _) = broadcast::channel::<Arc<String>>(16);
     let (latest_tx, latest_rx) = watch::channel::<Option<Arc<String>>>(None);
+    let refresh_now = Arc::new(Notify::new());
     let tokens = TokenRegistry::default();
 
-    // Background task: collect PC metrics on interval
+    // Background task: collect PC metrics on interval (or immediately after a volume/media command)
     let collector_tx = metrics_tx.clone();
     let collector_shutdown = shutdown_rx.clone();
+    let collector_refresh = refresh_now.clone();
     let interval_ms = cfg.interval_ms;
     let collector_handle = tokio::spawn(async move {
         let mut collector = MetricsCollector::new().await;
@@ -97,6 +100,16 @@ async fn main() {
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
+                    let snapshot = collector.collect().await;
+                    if let Ok(json) = serde_json::to_string(&snapshot) {
+                        let arc = Arc::new(json);
+                        let _ = latest_tx.send(Some(arc.clone()));
+                        let _ = collector_tx.send(arc);
+                    }
+                }
+                _ = collector_refresh.notified() => {
+                    // Brief pause for Windows GSMTC/audio state to reflect the command
+                    tokio::time::sleep(Duration::from_millis(45)).await;
                     let snapshot = collector.collect().await;
                     if let Ok(json) = serde_json::to_string(&snapshot) {
                         let arc = Arc::new(json);
@@ -153,6 +166,7 @@ async fn main() {
     let state = AppState {
         tx: metrics_tx,
         latest: latest_rx,
+        refresh_now,
         tokens,
         require_auth: !cfg.no_auth,
     };

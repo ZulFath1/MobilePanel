@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(dimmed) {
                 val lp = window.attributes
-                lp.screenBrightness = if (dimmed) 0.12f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                lp.screenBrightness = if (dimmed) 0.10f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 window.attributes = lp
             }
 
@@ -52,7 +52,10 @@ class MainActivity : ComponentActivity() {
                     keepScreenOn = keepScreenOn,
                     dimmed = dimmed,
                     onToggleKeepScreenOn = { keepScreenOn = !keepScreenOn },
-                    onToggleDim = { dimmed = !dimmed }
+                    onToggleDim = { dimmed = !dimmed },
+                    onMediaAction = { action -> metricsClient.sendMediaAction(action) },
+                    onVolumeChange = { level, force -> metricsClient.sendVolume(level, force) },
+                    onToggleMute = { metricsClient.toggleMute() }
                 )
             }
         }

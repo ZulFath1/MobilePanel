@@ -2,7 +2,7 @@
 name = "rustpanel-agent"
 version = "0.1.0"
 edition = "2021"
-description = "Lightweight local PC metrics agent for RustPanel (USB ADB loopback only)"
+description = "Lightweight local PC metrics & media control agent for RustPanel (USB ADB loopback only)"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
@@ -14,6 +14,15 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.57", features = [
+    "Foundation",
+    "Media_Control",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

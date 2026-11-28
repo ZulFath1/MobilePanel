@@ -60,9 +60,27 @@ Server mengirim 1 frame teks JSON setiap interval (default `1000 ms`):
     "tx_bps": 327680,
     "rx_total_bytes": 9876543210,
     "tx_total_bytes": 1234567890
+  },
+  "audio": {
+    "volume_pct": 64,
+    "muted": false
+  },
+  "media": {
+    "title": "Midnight City",
+    "artist": "M83",
+    "playing": true,
+    "app": "SPOTIFY"
   }
 }
 ```
+
+## 3. Perintah Client → Server (`ClientCommand`)
+
+Client dapat mengirim JSON teks melalui koneksi WebSocket terautentikasi yang sama:
+
+- Kontrol media: `{"cmd":"media","action":"play_pause"}` (`play_pause` | `next` | `prev`)
+- Atur volume master: `{"cmd":"volume","level":64}` (`0..100`)
+- Toggle / set mute: `{"cmd":"mute","muted":null}` (`true`, `false`, atau `null` untuk toggle)
 
 ### Field Opsional / Nullable
 - `gpus[i].usage_pct`, `vram_used_mb`, `vram_total_mb`, `temp_c`, `power_w`: dapat bernilai `null` jika driver/sensor GPU tidak mengekspos angka tersebut (mis. GPU terintegrasi non-NVIDIA).

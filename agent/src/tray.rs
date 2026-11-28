@@ -359,35 +359,30 @@ mod win {
             }
         };
 
-        // Dark rounded-square background (#0B0E14) with subtle border (#222B3A)
+        // Pure black background (#000000) with subtle Swiss hairline border (#303030)
         for y in 0..SIZE {
             for x in 0..SIZE {
-                let corner = (x == 0 || x == SIZE - 1) && (y == 0 || y == SIZE - 1);
-                if corner {
-                    continue;
-                }
                 let border = x == 0 || x == SIZE - 1 || y == 0 || y == SIZE - 1;
                 if border {
-                    set_px(x, y, 0x38, 0xBD, 0xF8, 0xFF); // Cyan border
+                    set_px(x, y, 0x3A, 0x3A, 0x3A, 0xFF);
                 } else {
-                    set_px(x, y, 0x0B, 0x0E, 0x14, 0xFF); // OLED dark fill
+                    set_px(x, y, 0x00, 0x00, 0x00, 0xFF);
                 }
             }
         }
 
-        // Emerald status dot top-left (#34D399)
+        // Signal Orange status dot top-left (#FF4D00)
         for &(x, y) in &[(3, 3), (4, 3), (3, 4), (4, 4)] {
-            set_px(x, y, 0x34, 0xD3, 0x99, 0xFF);
+            set_px(x, y, 0xFF, 0x4D, 0x00, 0xFF);
         }
 
-        // Cyan sparkline waveform (#38BDF8)
+        // Crisp paper-white waveform (#F4F4F4)
         let wave = [
             (2, 11), (3, 10), (4, 9), (5, 10), (6, 11), (7, 9), (8, 7), (9, 6), (10, 8), (11, 9),
             (12, 7), (13, 6),
         ];
         for &(x, y) in &wave {
-            set_px(x, y, 0x38, 0xBD, 0xF8, 0xFF);
-            set_px(x, y + 1, 0x1D, 0x7A, 0xA8, 0xFF);
+            set_px(x, y, 0xF4, 0xF4, 0xF4, 0xFF);
         }
 
         let color_bmp = CreateBitmap(SIZE as i32, SIZE as i32, 1, 32, pixels.as_ptr() as *const _);
