@@ -24,16 +24,18 @@ mod win {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-        LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-        TrackPopupMenu, TranslateMessage, HICON, ICONINFO, IDI_APPLICATION, MF_CHECKED, MF_GRAYED,
-        MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-        TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP,
-        WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
+        SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, ICONINFO, IDI_APPLICATION,
+        MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+        MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND,
+        WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+        WS_OVERLAPPEDWINDOW,
     };
 
     const WM_TRAYICON: u32 = WM_APP + 1;
     const TRAY_UID: u32 = 1;
     const IDM_STATUS: usize = 1001;
+    const IDM_WIFI_INFO: usize = 1004;
     const IDM_AUTOSTART: usize = 1002;
     const IDM_EXIT: usize = 1003;
     const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -44,6 +46,7 @@ mod win {
 
     struct TrayShared {
         port: u16,
+        wifi_code: Option<String>,
         shutdown_tx: watch::Sender<bool>,
     }
 
@@ -170,8 +173,16 @@ mod win {
         }
     }
 
-    pub fn spawn_tray(port: u16, shutdown_tx: watch::Sender<bool>) -> TrayHandle {
-        let _ = TRAY_STATE.set(TrayShared { port, shutdown_tx });
+    pub fn spawn_tray(
+        port: u16,
+        wifi_code: Option<String>,
+        shutdown_tx: watch::Sender<bool>,
+    ) -> TrayHandle {
+        let _ = TRAY_STATE.set(TrayShared {
+            port,
+            wifi_code,
+            shutdown_tx,
+        });
         let thread = std::thread::Builder::new()
             .name("rustpanel-tray".into())
             .spawn(move || run_tray_loop(port))
@@ -269,6 +280,28 @@ mod win {
             WM_COMMAND => {
                 let id = wparam & 0xFFFF;
                 match id {
+                    IDM_WIFI_INFO => {
+                        if let Some(st) = TRAY_STATE.get() {
+                            let ip = crate::wifi::detect_local_ipv4()
+                                .unwrap_or_else(|| "Not connected to Wi-Fi".to_string());
+                            let code = st.wifi_code.as_deref().unwrap_or("(USB-only mode)");
+                            let body = format!(
+                                "Local Wi-Fi Connection (Private LAN Only)\n\n\
+                                 PC IP Address : {ip}\n\
+                                 Port          : {}\n\
+                                 Pair Code     : {code}\n\n\
+                                 Enter these in RustPanel Android -> Wi-Fi settings.\n\
+                                 (Allow Windows Firewall on Private networks if prompted.)",
+                                st.port
+                            );
+                            MessageBoxW(
+                                hwnd,
+                                wide(&body).as_ptr(),
+                                wide("RustPanel — Local Wi-Fi Info").as_ptr(),
+                                MB_OK | MB_ICONINFORMATION,
+                            );
+                        }
+                    }
                     IDM_AUTOSTART => {
                         let next = !is_autostart_enabled();
                         if let Err(e) = set_autostart(next) {
@@ -311,7 +344,11 @@ mod win {
             return;
         }
         let port = TRAY_STATE.get().map(|s| s.port).unwrap_or(18765);
-        let status_label = wide(&format!("RustPanel (127.0.0.1:{port})"));
+        let ip_hint = crate::wifi::detect_local_ipv4()
+            .map(|ip| format!("RustPanel ({ip}:{port})"))
+            .unwrap_or_else(|| format!("RustPanel (127.0.0.1:{port})"));
+        let status_label = wide(&ip_hint);
+        let wifi_label = wide("Show Wi-Fi Pair Info...");
         let autostart_label = wide("Start with Windows");
         let exit_label = wide("Exit");
 
@@ -324,6 +361,7 @@ mod win {
 
         AppendMenuW(menu, MF_STRING | MF_GRAYED, IDM_STATUS, status_label.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, IDM_WIFI_INFO, wifi_label.as_ptr());
         AppendMenuW(menu, autostart_flags, IDM_AUTOSTART, autostart_label.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, IDM_EXIT, exit_label.as_ptr());
@@ -371,9 +409,9 @@ mod win {
             }
         }
 
-        // Signal Orange status dot top-left (#FF4D00)
+        // Paytech Crimson status dot top-left (#D92D2D)
         for &(x, y) in &[(3, 3), (4, 3), (3, 4), (4, 4)] {
-            set_px(x, y, 0xFF, 0x4D, 0x00, 0xFF);
+            set_px(x, y, 0xD9, 0x2D, 0x2D, 0xFF);
         }
 
         // Crisp paper-white waveform (#F4F4F4)
@@ -444,7 +482,11 @@ mod stub {
         Ok(())
     }
 
-    pub fn spawn_tray(_port: u16, _shutdown_tx: watch::Sender<bool>) -> TrayHandle {
+    pub fn spawn_tray(
+        _port: u16,
+        _wifi_code: Option<String>,
+        _shutdown_tx: watch::Sender<bool>,
+    ) -> TrayHandle {
         TrayHandle
     }
 }

@@ -2,10 +2,14 @@
 
 mod adb;
 mod config;
+mod deck;
+mod input;
+mod lyrics;
 mod media;
 mod metrics;
 mod server;
 mod tray;
+mod wifi;
 
 use adb::TokenRegistry;
 use config::Config;
@@ -84,22 +88,71 @@ async fn main() {
     let refresh_now = Arc::new(Notify::new());
     let tokens = TokenRegistry::default();
 
-    // Background task: collect PC metrics on interval (or immediately after a volume/media command)
+    // Local Wi-Fi pairing code (private LAN only, disabled if --usb-only)
+    let wifi_code = if cfg.usb_only {
+        None
+    } else {
+        let code = wifi::load_or_create_pair_code();
+        tokens.set_wifi_code(code.clone());
+        Some(code)
+    };
+
+    // Background task: collect PC metrics ONLY when at least one phone is connected (zero idle CPU/RAM)
     let collector_tx = metrics_tx.clone();
     let collector_shutdown = shutdown_rx.clone();
     let collector_refresh = refresh_now.clone();
     let interval_ms = cfg.interval_ms;
     let collector_handle = tokio::spawn(async move {
         let mut collector = MetricsCollector::new().await;
-        // Brief initial delay (>= sysinfo::MINIMUM_CPU_UPDATE_INTERVAL) so first CPU delta is accurate
-        tokio::time::sleep(Duration::from_millis(250)).await;
         let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         let mut shutdown = collector_shutdown;
         loop {
+            // Sleep completely with 0% CPU when no phone is connected
+            if collector_tx.receiver_count() == 0 {
+                let timer_active = deck::poll_power_timer().is_some();
+                if timer_active {
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                        _ = collector_refresh.notified() => {
+                            tokio::time::sleep(Duration::from_millis(120)).await;
+                        }
+                        _ = shutdown.changed() => {
+                            if *shutdown.borrow() {
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                tokio::select! {
+                    _ = collector_refresh.notified() => {
+                        // Brief pause for fresh CPU delta on wake
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        if collector_tx.receiver_count() > 0 {
+                            let snapshot = collector.collect().await;
+                            if let Ok(json) = serde_json::to_string(&snapshot) {
+                                let arc = Arc::new(json);
+                                let _ = latest_tx.send(Some(arc.clone()));
+                                let _ = collector_tx.send(arc);
+                            }
+                        }
+                    }
+                    _ = shutdown.changed() => {
+                        if *shutdown.borrow() {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+
             tokio::select! {
                 _ = ticker.tick() => {
+                    if collector_tx.receiver_count() == 0 {
+                        continue;
+                    }
                     let snapshot = collector.collect().await;
                     if let Ok(json) = serde_json::to_string(&snapshot) {
                         let arc = Arc::new(json);
@@ -108,7 +161,10 @@ async fn main() {
                     }
                 }
                 _ = collector_refresh.notified() => {
-                    // Brief pause for Windows GSMTC/audio state to reflect the command
+                    if collector_tx.receiver_count() == 0 {
+                        continue;
+                    }
+                    // Brief pause for Windows GSMTC/audio state to reflect command
                     tokio::time::sleep(Duration::from_millis(45)).await;
                     let snapshot = collector.collect().await;
                     if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -134,12 +190,17 @@ async fn main() {
         shutdown_rx.clone(),
     ));
 
-    // Strictly bind to loopback 127.0.0.1 only (never exposed to Wi-Fi/LAN)
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), cfg.port);
+    // Bind to 0.0.0.0 (filtered strictly to private LAN IPs + Bearer token in middleware) or 127.0.0.1 (--usb-only)
+    let bind_ip = if cfg.usb_only {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    let addr = SocketAddr::new(bind_ip, cfg.port);
     let listener = match TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            error!(%addr, error = %e, "failed to bind loopback port");
+            error!(%addr, error = %e, "failed to bind server port");
             std::process::exit(1);
         }
     };
@@ -148,19 +209,21 @@ async fn main() {
         warn!("running with --no-auth (local testing mode; do not use daily)");
     }
 
+    let lan_ip = wifi::detect_local_ipv4().unwrap_or_else(|| "127.0.0.1".to_string());
     info!(
         addr = %addr,
-        interval_ms = cfg.interval_ms,
+        lan_ip = %lan_ip,
+        port = cfg.port,
+        wifi = wifi_code.is_some(),
         auth = !cfg.no_auth,
         autostart = tray::is_autostart_enabled(),
-        "RustPanel agent listening on loopback (USB ADB only)"
+        "RustPanel agent listening (USB ADB + private LAN Wi-Fi)"
     );
 
-    // Windows System Tray icon (right-click -> Start with Windows / Exit)
     let tray_handle = if cfg.no_tray {
         None
     } else {
-        Some(tray::spawn_tray(cfg.port, shutdown_tx.clone()))
+        Some(tray::spawn_tray(cfg.port, wifi_code, shutdown_tx.clone()))
     };
 
     let state = AppState {
@@ -171,7 +234,7 @@ async fn main() {
         require_auth: !cfg.no_auth,
     };
 
-    let router = build_router(state);
+    let router = build_router(state).into_make_service_with_connect_info::<SocketAddr>();
 
     let mut server_shutdown_rx = shutdown_rx.clone();
     let ctrl_c_tx = shutdown_tx.clone();

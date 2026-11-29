@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cleartext traffic is denied everywhere EXCEPT loopback 127.0.0.1 (USB adb reverse). -->
+<!-- Local LAN WebSocket (private IPv4 + 127.0.0.1 only, enforced strictly by MetricsClient.isPrivateLanIp). -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

@@ -13,14 +13,20 @@ pub const ANDROID_PACKAGE: &str = "com.rustpanel.app";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Holds the active per-device USB tokens read over `adb shell content query`.
-/// Only Android's `adb shell` holds `android.permission.DUMP` to read `UsbTokenProvider`.
+/// Holds active USB tokens (read over `adb shell content query`) and optional local Wi-Fi pair code.
 #[derive(Debug, Default, Clone)]
 pub struct TokenRegistry {
     tokens_by_serial: Arc<RwLock<HashMap<String, String>>>,
+    wifi_code: Arc<RwLock<Option<String>>>,
 }
 
 impl TokenRegistry {
+    pub fn set_wifi_code(&self, code: String) {
+        if let Ok(mut guard) = self.wifi_code.write() {
+            *guard = Some(code.trim().to_ascii_uppercase());
+        }
+    }
+
     pub fn set_token(&self, serial: &str, token: String) {
         if let Ok(mut map) = self.tokens_by_serial.write() {
             map.insert(serial.to_string(), token);
@@ -34,14 +40,26 @@ impl TokenRegistry {
     }
 
     pub fn is_valid(&self, candidate: &str) -> bool {
-        if candidate.len() < 32 {
+        let trimmed = candidate.trim();
+        if trimmed.len() < 12 {
+            return false;
+        }
+        if let Ok(guard) = self.wifi_code.read() {
+            if let Some(expected) = guard.as_ref() {
+                let norm = trimmed.to_ascii_uppercase();
+                if constant_time_eq(expected.as_bytes(), norm.as_bytes()) {
+                    return true;
+                }
+            }
+        }
+        if trimmed.len() < 32 {
             return false;
         }
         let Ok(map) = self.tokens_by_serial.read() else {
             return false;
         };
         map.values()
-            .any(|expected| constant_time_eq(expected.as_bytes(), candidate.as_bytes()))
+            .any(|expected| constant_time_eq(expected.as_bytes(), trimmed.as_bytes()))
     }
 }
 

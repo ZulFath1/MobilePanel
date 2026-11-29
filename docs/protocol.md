@@ -63,13 +63,51 @@ Server mengirim 1 frame teks JSON setiap interval (default `1000 ms`):
   },
   "audio": {
     "volume_pct": 64,
-    "muted": false
+    "muted": false,
+    "mic_muted": false
   },
+  "audio_sessions": [
+    { "pid": 8420, "name": "Spotify", "volume_pct": 70, "muted": false, "active": true }
+  ],
+  "clipboard": {
+    "seq": 128,
+    "text": "https://example.com"
+  },
+  "brightness_pct": 65,
+  "power_timer": {
+    "action": "sleep",
+    "remaining_secs": 1740
+  },
+  "battery": {
+    "percent": 82,
+    "plugged_in": true,
+    "charging": true,
+    "remaining_mins": null
+  },
+  "top_processes": [
+    {
+      "pid": 12340,
+      "name": "chrome.exe",
+      "cpu_pct": 6.4,
+      "memory_bytes": 850000000,
+      "killable": true
+    }
+  ],
   "media": {
     "title": "Midnight City",
     "artist": "M83",
     "playing": true,
-    "app": "SPOTIFY"
+    "app": "SPOTIFY",
+    "position_ms": 42500,
+    "duration_ms": 243000
+  },
+  "lyrics": {
+    "track_key": "m83|midnight city",
+    "synced": true,
+    "instrumental": false,
+    "lines": [
+      { "time_ms": 14200, "text": "Waiting in a car" }
+    ]
   }
 }
 ```
@@ -81,6 +119,20 @@ Client dapat mengirim JSON teks melalui koneksi WebSocket terautentikasi yang sa
 - Kontrol media: `{"cmd":"media","action":"play_pause"}` (`play_pause` | `next` | `prev`)
 - Atur volume master: `{"cmd":"volume","level":64}` (`0..100`)
 - Toggle / set mute: `{"cmd":"mute","muted":null}` (`true`, `false`, atau `null` untuk toggle)
+- Hentikan proses aman: `{"cmd":"kill_process","pid":12340}` (proses sistem Windows ditolak otomatis)
+- Virtual Trackpad — gerak kursor relatif: `{"cmd":"mouse_move","dx":12,"dy":-6}` (`-400..400`)
+- Virtual Trackpad — klik cepat: `{"cmd":"mouse_click","button":"left"}` (`left` | `right` | `middle`)
+- Virtual Trackpad — tahan / lepas tombol (drag): `{"cmd":"mouse_button","button":"left","down":true}` (otomatis dilepas jika WebSocket terputus)
+- Virtual Trackpad — scroll halus: `{"cmd":"mouse_scroll","dx":0,"dy":-120}` (`-1200..1200`)
+- Remote Keyboard — ketik teks unicode: `{"cmd":"key_text","text":"halo"}`
+- Remote Keyboard — tombol tunggal: `{"cmd":"key_press","key":"enter"}` (`enter`, `backspace`, `tab`, `esc`, `left`/`up`/`down`/`right`, `f1`..`f12`)
+- Remote Keyboard — kombinasi shortcut: `{"cmd":"hotkey","keys":["ctrl","c"]}`
+- Mini Stream Deck — aksi cepat: `{"cmd":"quick_action","action":"screenshot"}` (`screenshot`, `lock`, `mic_mute`, `desktop`, `alt_tab`, `task_view`, `undo`, `save`, `sleep`)
+- Mini Stream Deck — buka aplikasi aman (whitelist): `{"cmd":"launch_app","app":"spotify"}`
+- Per-App Volume Mixer: `{"cmd":"app_volume","pid":8420,"level":50}` & `{"cmd":"app_mute","pid":8420,"muted":null}`
+- Clipboard Sync (HP → PC): `{"cmd":"clipboard_set","text":"halo","paste":true}`
+- Brightness Laptop: `{"cmd":"brightness","level":70}` (`0..100`)
+- PC Sleep / Shutdown Timer: `{"cmd":"power_timer","action":"sleep","minutes":30}` (`sleep` | `shutdown` | `cancel`)
 
 ### Field Opsional / Nullable
 - `gpus[i].usage_pct`, `vram_used_mb`, `vram_total_mb`, `temp_c`, `power_w`: dapat bernilai `null` jika driver/sensor GPU tidak mengekspos angka tersebut (mis. GPU terintegrasi non-NVIDIA).

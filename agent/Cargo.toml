@@ -6,6 +6,7 @@ description = "Lightweight local PC metrics & media control agent for RustPanel 
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
+rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.33"
@@ -27,6 +28,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",

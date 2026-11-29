@@ -1,13 +1,16 @@
 use crate::adb::TokenRegistry;
+use crate::input::{self, HeldMouseButtons};
 use crate::media::{self, ClientCommand};
+use crate::wifi;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::{broadcast, watch, Notify};
 use tracing::{debug, info, warn};
@@ -44,12 +47,18 @@ async fn require_usb_token(
     req: Request,
     next: Next,
 ) -> impl IntoResponse {
+    // Reject non-private/public IPs even if router port forwarding is ever misconfigured
+    if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
+        if !wifi::is_private_ip(addr.ip()) {
+            return (StatusCode::FORBIDDEN, "only local network connections allowed").into_response();
+        }
+    }
     if state.require_auth {
         let authorized = extract_bearer(req.headers())
             .map(|token| state.tokens.is_valid(token))
             .unwrap_or(false);
         if !authorized {
-            return (StatusCode::UNAUTHORIZED, "invalid or missing USB token").into_response();
+            return (StatusCode::UNAUTHORIZED, "invalid or missing auth token").into_response();
         }
     }
     next.run(req).await.into_response()
@@ -78,6 +87,8 @@ fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
     info!("phone connected to metrics stream");
     let mut rx = state.tx.subscribe();
+    // Wake the metrics collector immediately from idle sleep
+    state.refresh_now.notify_one();
 
     // Send the most recent snapshot right away so the phone UI renders immediately.
     let initial = state.latest.borrow().clone();
@@ -86,6 +97,10 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             return;
         }
     }
+
+    let mut held_buttons = HeldMouseButtons::default();
+    let mut logged_first_trackpad = false;
+    let mut logged_trackpad_err = false;
 
     loop {
         tokio::select! {
@@ -106,6 +121,24 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         match serde_json::from_str::<ClientCommand>(text.as_str()) {
+                            Ok(cmd) if cmd.is_pointer_event() => {
+                                if !logged_first_trackpad {
+                                    logged_first_trackpad = true;
+                                    info!(cmd = ?cmd, "first trackpad event received from phone");
+                                }
+                                if let ClientCommand::MouseButton { ref button, down } = cmd {
+                                    held_buttons.track(button, down);
+                                }
+                                match input::execute_mouse(&cmd) {
+                                    Ok(()) => logged_trackpad_err = false,
+                                    Err(e) => {
+                                        if !logged_trackpad_err {
+                                            logged_trackpad_err = true;
+                                            warn!(error = %e, "failed to execute trackpad event (suppressing repeats until recovered)");
+                                        }
+                                    }
+                                }
+                            }
                             Ok(cmd) => {
                                 let refresh = state.refresh_now.clone();
                                 tokio::task::spawn_blocking(move || {
@@ -116,7 +149,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                                     }
                                 });
                             }
-                            Err(e) => debug!(error = %e, "ignored malformed client message"),
+                            Err(e) => warn!(error = %e, raw = %text, "ignored malformed client message"),
                         }
                     }
                     Some(Ok(Message::Ping(data))) => {
@@ -130,6 +163,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         }
     }
 
+    held_buttons.release_all();
     info!("phone disconnected from metrics stream");
 }
 

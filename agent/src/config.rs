@@ -13,6 +13,7 @@ pub struct Config {
     pub adb_path: Option<PathBuf>,
     pub no_auth: bool,
     pub no_tray: bool,
+    pub usb_only: bool,
     pub set_autostart: Option<bool>,
 }
 
@@ -24,6 +25,7 @@ impl Default for Config {
             adb_path: None,
             no_auth: false,
             no_tray: false,
+            usb_only: false,
             set_autostart: None,
         }
     }
@@ -76,6 +78,9 @@ impl Config {
                 }
                 "--no-tray" => {
                     cfg.no_tray = true;
+                }
+                "--usb-only" => {
+                    cfg.usb_only = true;
                 }
                 "--enable-autostart" => {
                     cfg.set_autostart = Some(true);

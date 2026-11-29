@@ -524,6 +524,7 @@ name = "rustpanel-agent"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "rand",
  "serde",
  "serde_json",
  "sysinfo",
